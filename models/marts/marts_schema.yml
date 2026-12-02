@@ -1,0 +1,85 @@
+version: 2
+
+models:
+  - name: fct_tickets
+    description: >
+      Grain: one row per support ticket. Date keys from dim_date, resolution_hours
+      from int_tickets_enriched. closed_date_key is 0 for open tickets.
+    columns:
+      - name: ticket_id
+        description: Primary key. One row per ticket.
+        tests:
+          - unique:
+              description: >
+                A duplicate ticket_id means one ticket is counted twice. Every ticket
+                count and resolution_hours average by account, priority or category
+                would be inflated.
+          - not_null:
+              description: >
+                A fact row with no ticket_id cannot be reconciled against the source
+                or de-duplicated.
+      - name: account_id
+        tests:
+          - relationships:
+              to: ref('dim_account')
+              field: account_id
+              description: >
+                Star-schema integrity. A ticket whose account is not in dim_account
+                would drop out of every fact-to-dimension join, so tickets by region
+                would add up to less than total tickets.
+      - name: opened_date_key
+        tests:
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+              description: >
+                dim_date is a fixed 2022-2025 spine. A ticket opened outside that
+                range would get a NULL key and disappear from every year, quarter
+                and month report.
+      - name: resolution_hours
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              description: >
+                A negative resolution time means closed_at is before opened_at. It
+                would pull average resolution time down and make support look faster
+                than it is. Open tickets are NULL and ignored by this test.
+
+  - name: dim_account
+    description: >
+      Grain: one row per account (all 60). Subscription, user and ticket metrics
+      from int_account_health. total_mrr is active subscriptions only and excludes
+      99999 placeholders, so read it alongside unpriced_active_subscriptions.
+    columns:
+      - name: account_id
+        description: Primary key. One row per account.
+        tests:
+          - unique:
+              description: >
+                A duplicated account would double every fact row joined to it, and
+                would count its total_mrr twice when the dimension is summed.
+          - not_null:
+              description: >
+                A dimension row with no key can never be joined to fct_tickets.
+      - name: ticket_count
+        tests:
+          - not_null:
+              description: >
+                Every account should have a ticket count (zero if it has none). A
+                NULL means the account was lost from int_account_health. This is
+                the bug where starting from subscriptions blanked 25 of 60 accounts.
+
+  - name: dim_date
+    description: >
+      Generated date spine, 2022-01-01 to 2025-12-31. Used by fct_tickets for
+      opened_date_key and closed_date_key.
+    columns:
+      - name: date_key
+        tests:
+          - unique:
+              description: >
+                A duplicated date_key would fan out every fct_tickets join on that
+                date and double that day's ticket count.
+          - not_null:
+              description: >
+                A calendar row with no key cannot be joined to.
