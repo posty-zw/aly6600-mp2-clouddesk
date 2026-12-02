@@ -49,7 +49,7 @@ models:
           - accepted_values:
               values: ['active', 'churned']
               description: >
-                Raw data has both Active and active (20 rows each). total_mrr and
+                Raw data has both Active (20 rows) and active (38 rows). total_mrr and
                 active_subscriptions filter on status = 'active'. Without lowercasing
                 the 20 Active rows would drop out of revenue. A new value like trial
                 would be silently excluded the same way.
@@ -84,7 +84,7 @@ models:
           - accepted_values:
               values: ['low', 'medium', 'high', 'critical']
               description: >
-                The most fragile column. Raw data has URGENT (8 tickets), High (123)
+                The most fragile column. Raw data hasURGENT (122 tickets), High (123)
                 and high (119). If cleaning regressed, High and high would show as two
                 half-sized groups in fct_tickets with separate resolution averages.
       - name: status
