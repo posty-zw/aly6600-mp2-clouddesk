@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: clouddesk_raw
+    database: ALY6600_LAB
+    schema: CLOUDDESK
+    tables:
+      - name: mp2_accounts
+      - name: mp2_subscriptions
+      - name: mp2_users
+      - name: mp2_tickets

@@ -1,0 +1,136 @@
+version: 2
+
+models:
+  - name: stg_accounts
+    description: Cleaned accounts. Industry lowercased, region uppercased, dates cast.
+    columns:
+      - name: account_id
+        description: Primary key for accounts.
+        tests:
+          - unique:
+              description: >
+                int_account_health and dim_account join on account_id. A duplicate
+                would create two dim_account rows for one company, so its total_mrr
+                and ticket_count would be counted twice in any report that sums the
+                dimension.
+          - not_null:
+              description: >
+                A null account_id cannot be joined. Every subscription, user and
+                ticket for that account would drop out of int_account_health, and
+                fct_tickets would lose its industry and region.
+
+  - name: stg_subscriptions
+    description: >
+      Cleaned subscriptions. Status lowercased, plan in Initcap, mrr = 99999
+      set to NULL with an is_mrr_outlier flag.
+    columns:
+      - name: subscription_id
+        tests:
+          - unique:
+              description: >
+                subscription_id is the snapshot unique_key. A duplicate would give
+                one subscription two current versions in snap_subscriptions, and
+                would double its MRR in dim_account.total_mrr.
+          - not_null:
+              description: >
+                The snapshot cannot track a row with no key. It would be inserted
+                again on every snapshot run, so its history would grow without limit.
+      - name: account_id
+        tests:
+          - relationships:
+              to: ref('stg_accounts')
+              field: account_id
+              description: >
+                int_account_health starts from accounts and left-joins subscriptions.
+                An orphan subscription would be dropped without an error, and its MRR
+                would be missing from dim_account.total_mrr.
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['active', 'churned']
+              description: >
+                Raw data has both Active and active (20 rows each). total_mrr and
+                active_subscriptions filter on status = 'active'. Without lowercasing
+                the 20 Active rows would drop out of revenue. A new value like trial
+                would be silently excluded the same way.
+
+  - name: stg_tickets
+    description: >
+      Cleaned tickets. Priority lowercased with URGENT mapped to critical,
+      category in Initcap, status lowercased.
+    columns:
+      - name: ticket_id
+        tests:
+          - unique:
+              description: >
+                fct_tickets is one row per ticket. A ticket sent twice in the extract
+                would double ticket volume for that account and skew average
+                resolution_hours.
+          - not_null:
+              description: >
+                A ticket with no id cannot be counted in fct_tickets or traced back
+                to the source system.
+      - name: account_id
+        tests:
+          - relationships:
+              to: ref('stg_accounts')
+              field: account_id
+              description: >
+                An orphan ticket gets NULL company_name, industry and region from the
+                left join in int_tickets_enriched. Any report grouped by industry or
+                region would silently drop it.
+      - name: priority
+        tests:
+          - accepted_values:
+              values: ['low', 'medium', 'high', 'critical']
+              description: >
+                The most fragile column. Raw data has URGENT (8 tickets), High (123)
+                and high (119). If cleaning regressed, High and high would show as two
+                half-sized groups in fct_tickets with separate resolution averages.
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['open', 'closed', 'resolved']
+              description: >
+                Raw data has Closed (149) and closed (149). int_account_health counts
+                open_tickets with status = 'open'. A new status like pending would be
+                counted as neither open nor closed, understating the backlog on
+                dim_account.
+
+  - name: stg_users
+    description: Cleaned users. Email and role lowercased.
+    columns:
+      - name: user_id
+        tests:
+          - unique:
+              description: >
+                int_account_health counts rows. A duplicated user would inflate
+                user_count and admin_count on dim_account, overstating seat adoption.
+          - not_null:
+              description: >
+                A user with no id cannot be de-duplicated, so the same inflation
+                of user_count applies.
+      - name: email
+        tests:
+          - unique:
+              description: >
+                Each person should have one email. A duplicate means two user_ids
+                share an identity, so dim_account.user_count would count one person
+                twice.
+      - name: account_id
+        tests:
+          - relationships:
+              to: ref('stg_accounts')
+              field: account_id
+              description: >
+                An orphan user is dropped by int_account_health join from accounts,
+                so that account's user_count and admin_count would be understated
+                without an error.
+      - name: role
+        tests:
+          - accepted_values:
+              values: ['admin', 'member', 'viewer']
+              description: >
+                Raw data spells 74 of the 149 admins as Admin. dim_account.admin_count
+                filters on role = 'admin', so a casing regression would roughly halve
+                it, and accounts would look like they had no administrator.
